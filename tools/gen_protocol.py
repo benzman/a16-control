@@ -107,6 +107,8 @@ def gen_header(s: dict) -> str:
     lines += [f'    {{"{n}", 0x{c}, "{label}"}},' for n, c, label in s["ir_keys"]]
     lines += ["};", "", "// label is the value reported in IN=", "constexpr Named SOURCES[] = {"]
     lines += [f'    {{"{n}", 0x{c}, "{label}"}},' for n, c, label in s["sources"]]
+    lines += ["};", "", "constexpr Named COMMANDS[] = {"]
+    lines += [f'    {{"{n}", 0x{c}, "{label}"}},' for n, c, label in s["commands"]]
     lines += [
         "};",
         "",

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
@@ -117,7 +119,9 @@ async def test_entities(hass: HomeAssistant, entry: MockConfigEntry):
 
 
 async def test_card_is_served(hass: HomeAssistant, entry: MockConfigEntry, card_urls, hass_client):
-    assert card_urls == ["/realiser_a16_frontend/realiser-a16-card.js?v=0.1.0"]
+    manifest = Path(__file__).parent.parent / "custom_components" / "realiser_a16" / "manifest.json"
+    version = json.loads(manifest.read_text())["version"]
+    assert card_urls == [f"/realiser_a16_frontend/realiser-a16-card.js?v={version}"]
     http = await hass_client()
     for name in ("realiser-a16-card.js", "protocol_gen.js"):
         response = await http.get(f"/realiser_a16_frontend/{name}")

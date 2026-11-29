@@ -161,6 +161,24 @@ constexpr Named SOURCES[] = {
     {"optical", 0x29, "OPTICAL"},
 };
 
+constexpr Named COMMANDS[] = {
+    {"power_on", 0x2c, "Power up"},
+    {"power_standby", 0x2d, "Standby"},
+    {"power_status", 0x2e, "Request power status"},
+    {"assignments", 0x37, "Request DSP A+B speaker assignments"},
+    {"reset_levels", 0x38, "Reset all level meters"},
+    {"firmware", 0x64, "Request firmware info"},
+    {"levels", 0x6a, "Request all levels"},
+    {"user_a_info", 0x80, "Request user A info"},
+    {"user_a_volume", 0x83, "Request user A volume"},
+    {"user_a_ht", 0x85, "Request user A head tracker angle"},
+    {"user_b_info", 0xa0, "Request user B info"},
+    {"user_b_volume", 0xa3, "Request user B volume"},
+    {"user_b_ht", 0xa5, "Request user B head tracker angle"},
+    {"speaker_visibility", 0xae, "Request speaker key visibility"},
+    {"speaker_status", 0xaf, "Request active speaker status"},
+};
+
 enum class SpeakerType : uint8_t { FLOOR, HEIGHT, OVERHEAD, UNDER, LFE };
 
 struct Speaker { uint8_t id; const char* name; SpeakerType type; uint8_t row; uint8_t col; };

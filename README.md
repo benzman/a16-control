@@ -86,15 +86,16 @@ custom_components/realiser_a16/a16/   asyncio-Bibliothek ohne Home-Assistant-Abh
 custom_components/realiser_a16/       Integration + Karte
 tools/a16cli.py                       Kommandozeile: status | watch | send | volume
 tools/probe.py                        Rohmitschnitt vom Gerät
+esp32/                                Firmware für das CYD (PlatformIO)
 tests/                                Parser (mit echtem Mitschnitt), Client, Integration
 ```
 
-## ESP32-Port
+## Touch-Fernbedienung (ESP32 CYD)
 
-`esp32/include/a16_protocol.h` enthält alle Codes, Quellen und die Lautsprechertabelle samt
-Rasterposition. Für die Firmware sind `a16/parser.py` (Tokenizer + Zuordnung) und
-`a16/client.py` (Sendeabstand, Nachfragen nach Preset-/Lautsprecherwechsel) die Vorlage;
-[protocol/PROTOCOL.md](protocol/PROTOCOL.md) beschreibt Framing und Timing.
+`esp32/` enthält eine Firmware für das ESP32 „Cheap Yellow Display": Touch-Oberfläche mit
+Start, Quelle, Preset, Lautsprecherkarte, kompletter IR-Tastatur und Pegeln. Sie spricht
+entweder über diese Integration (Websocket-API, parallel zu HA) oder standalone direkt mit
+dem A16. Details: [esp32/README.md](esp32/README.md).
 
 ## Entwicklung
 
