@@ -53,7 +53,7 @@ const STYLE = `
   button:active { filter: brightness(0.85); }
   button.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; }
   button.round { border-radius: 50%; width: 40px; height: 40px; padding: 0; }
-  .tabs button { flex: 1; padding: 6px 4px; font-size: 0.85em; }
+  .tabs button { flex: 1 0 auto; padding: 6px 8px; font-size: 0.85em; white-space: nowrap; }
   .status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 12px; font-size: 0.85em; margin-bottom: 12px; }
   .status span, dt { color: var(--secondary-text-color); }
   .sources { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }

@@ -35,6 +35,22 @@ Seiten), **Info** (Status, Pegel + Head-Tracker, System/Firmware).
     Direktverbindung freigegeben hat.
   - Der Token muss dafür zu einem Administrator gehören.
 
+## Weboberfläche
+
+Unter `http://a16-remote.local` zeigt das CYD dieselbe Oberfläche wie die Lovelace-Karte
+in Home Assistant (Steuerung, Lautsprecher, Pegel, Tracker, Fernbedienung, Info) – im
+HA- wie im Direktmodus, über die Verbindung, die das CYD gerade hat. Ein Tab lässt sich
+direkt öffnen, z. B. `http://a16-remote.local/#speakers`. Einstellungen: oben rechts.
+
+- Es ist die Karte selbst (`custom_components/realiser_a16/frontend/`), unverändert;
+  `web/index.html` gibt ihr statt der HA-Websocket-API `GET /api/state` und
+  `POST /api/send` (`c=befehl,befehl`). Beim Build packt `scripts/web_assets.py` alles
+  gzip-komprimiert nach `include/web_assets.h`.
+- Pegel und Tracker werden nur abgefragt, solange der Tab offen ist (3 s nach der letzten
+  Abfrage ist Schluss).
+- Die Seite hat keine Anmeldung: jeder im WLAN kann den A16 darüber bedienen – wie bei den
+  Einstellungen.
+
 ## Einrichtung
 
 1. Flashen: `pio run -e cyd -t upload` (im Ordner `esp32/`).
@@ -42,8 +58,8 @@ Seiten), **Info** (Status, Pegel + Head-Tracker, System/Firmware).
    **A16-Remote-Setup** (Passwort `realiser16`). Verbinden, `http://192.168.4.1` öffnen.
 3. WLAN, Modus und Ziel eintragen. Für HA: in Home Assistant unter
    *Profil → Sicherheit → Langlebige Zugriffstoken* einen Token anlegen und einfügen.
-4. Später ist die Seite unter `http://a16-remote.local` (bzw. der IP) erreichbar.
-   Gespeicherte Passwörter und der Token werden nie zurück angezeigt.
+4. Später sind die Einstellungen unter `http://a16-remote.local/settings` (bzw. der IP)
+   erreichbar. Gespeicherte Passwörter und der Token werden nie zurück angezeigt.
 
 Alternativ über USB-Seriell (115200 Baud): `set <key> <value>`, `show`, `save`, `reset`.
 Keys: `ssid pass hostname mode(ha|direct) ha_host ha_port ha_ssl ha_token entry_id a16_host
@@ -66,7 +82,9 @@ src/a16/                 portabler Kern ohne Arduino: State, Parser, Befehlsname
 src/net.cpp              Netzwerk-Task (Core 0): DirectBackend (TCP, Timing wie client.py)
                          und HaBackend (Websocket: realiser_a16/subscribe + /send)
 src/ui.cpp               Oberfläche, Immediate Mode in einen 8-Bit-Framebuffer
-src/web.cpp              Einstellungsseite, Captive Portal
+src/web.cpp              Weboberfläche + /api, Einstellungsseite, Captive Portal
+web/index.html           Rahmen für die Lovelace-Karte im Browser (ohne Home Assistant)
+scripts/web_assets.py    Build-Schritt: Seite + Karte -> include/web_assets.h (gzip)
 src/settings.cpp         NVS
 test/test_a16/           Parser-Tests mit dem echten Mitschnitt: pio test -e native
 ```

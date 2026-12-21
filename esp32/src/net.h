@@ -31,6 +31,8 @@ void begin();
 bool send(const char* command);
 // Ask for level meters / head tracker angles (polled only while wanted).
 void setFast(bool levels, bool tracker);
+// The same for the web page: renewed by every poll, lapses 3 s after the last one.
+void setWebFast(bool levels, bool tracker);
 // Switching the mode: in HA mode the integration is disabled first (the A16 serves
 // only one client); the caller saves the new mode and restarts once DONE.
 enum class Switch : uint8_t { NONE, PENDING, DONE, FAILED };

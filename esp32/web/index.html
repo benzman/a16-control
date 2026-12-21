@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111111">
+<title>Realiser A16</title>
+<style>
+  /* The Home Assistant theme variables the card uses, in a dark theme. */
+  :root {
+    color-scheme: dark;
+    --primary-color: #03a9f4; --text-primary-color: #fff;
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b;
+    --secondary-background-color: #2b2b2b; --divider-color: #3a3a3a;
+    --info-color: #039be5; --error-color: #db4437; --success-color: #43a047;
+  }
+  body { margin: 0; background: #111; color: var(--primary-text-color);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 8px; }
+  realiser-a16-card { display: block; }
+  nav { display: flex; justify-content: space-between; align-items: center; padding: 4px 4px 8px;
+    font-size: 0.85em; color: var(--secondary-text-color); }
+  nav a { color: var(--secondary-text-color); text-decoration: none; }
+  #toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #333;
+    color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 0.9em; display: none; max-width: 90vw; }
+</style>
+<script>
+  // <ha-card> is a Home Assistant element; outside HA a plain block does.
+  customElements.define("ha-card", class extends HTMLElement {
+    connectedCallback() {
+      Object.assign(this.style, { display: "block", background: "#1c1c1c", borderRadius: "12px" });
+    }
+  });
+</script>
+<script type="module" src="realiser-a16-card.js"></script>
+</head>
+<body>
+<main>
+  <nav><span id="link">…</span><a href="/settings">Einstellungen ⚙</a></nav>
+  <realiser-a16-card></realiser-a16-card>
+</main>
+<div id="toast"></div>
+<script type="module">
+  // Stands in for the `hass` object the card gets inside Home Assistant: the CYD has
+  // no websocket, so the subscription polls /api/state and commands go to /api/send.
+  const LINK = ["Kein WLAN", "Verbinde …", "HA ohne A16", "Verbunden", "Fehler"];
+  const linkEl = document.getElementById("link");
+  const toastEl = document.getElementById("toast");
+  let toastTimer;
+
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.style.display = "block";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toastEl.style.display = "none"), 4000);
+  }
+
+  function subscribe(callback, message) {
+    const fast = message.levels || message.tracker;
+    const query = `levels=${message.levels ? 1 : 0}&tracker=${message.tracker ? 1 : 0}`;
+    let version = -1, stopped = false, timer;
+
+    async function poll() {
+      if (stopped) return;
+      try {
+        const response = await fetch(`/api/state?v=${version}&${query}`, { cache: "no-store" });
+        const data = await response.json();
+        if (stopped) return;
+        linkEl.textContent = LINK[data.link] + (data.detail ? ` · ${data.detail}` : "");
+        if (data.state) {
+          version = data.v;
+          callback({ type: "state", connected: data.connected, state: data.state });
+          if (data.levels) callback({ type: "levels", levels: data.levels });
+        }
+      } catch (err) {
+        linkEl.textContent = "Fernbedienung nicht erreichbar";
+        version = -1;
+      }
+      // the A16 is polled every 0.5 s for meters / tracker; state changes come with the push
+      if (!stopped) timer = setTimeout(poll, document.hidden ? 5000 : fast ? 400 : 800);
+    }
+
+    poll();
+    return Promise.resolve(() => {
+      stopped = true;
+      clearTimeout(timer);
+    });
+  }
+
+  async function callWS(message) {
+    if (message.type !== "realiser_a16/send") throw new Error(`unsupported: ${message.type}`);
+    const response = await fetch("/api/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ c: message.commands.join(",") }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+  }
+
+  const hass = {
+    language: (navigator.language || "de").slice(0, 2),
+    connection: { subscribeMessage: subscribe },
+    callWS,
+    callService: (domain, service, data) => toast(data?.message || `${domain}.${service}`),
+  };
+
+  await customElements.whenDefined("realiser-a16-card");
+  const card = document.querySelector("realiser-a16-card");
+  // /#speakers opens that tab: control, speakers, meters, tracker, remote, about
+  card.setConfig({ title: "Realiser A16", default_tab: location.hash.slice(1) });
+  card.hass = hass;
+  document.addEventListener("visibilitychange", () => {
+    // a hidden tab polls slowly; come back to full speed at once
+    if (!document.hidden) {
+      card.disconnectedCallback();
+      card.connectedCallback();
+    }
+  });
+</script>
+</body>
+</html>

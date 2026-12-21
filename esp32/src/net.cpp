@@ -27,7 +27,14 @@ QueueHandle_t commands;
 a16::State sharedState;
 Status sharedStatus;
 uint32_t sharedVersion = 1;
-volatile bool wantLevels = false, wantTracker = false;
+volatile bool uiLevels = false, uiTracker = false;    // the display wants them
+volatile bool webLevels = false, webTracker = false;  // the web page wants them ...
+volatile uint32_t webFastAt = 0;                      // ... as of this poll
+constexpr uint32_t WEB_FAST_TIMEOUT = 3000;           // page closed -> stop polling
+
+bool webFast() { return webFastAt && millis() - webFastAt < WEB_FAST_TIMEOUT; }
+bool wantLevels() { return uiLevels || (webLevels && webFast()); }
+bool wantTracker() { return uiTracker || (webTracker && webFast()); }
 volatile bool modeRequested = false;
 Mode requestedMode = Mode::HA;
 volatile Switch switchResult = Switch::NONE;
@@ -291,11 +298,11 @@ private:
                 enqueueInternal(code);
         }
         // level meters / tracker: only while wanted, and user commands go first
-        if ((wantLevels || wantTracker) && state_.isOn() && !inflight_ && userQ_.empty() &&
+        if ((wantLevels() || wantTracker()) && state_.isOn() && !inflight_ && userQ_.empty() &&
             internalQ_.empty() && static_cast<int32_t>(now - nextFast_) >= 0) {
             nextFast_ = now + FAST_POLL;
-            if (wantLevels) enqueueInternal(a16::CMD_LEVELS);
-            if (wantTracker) {
+            if (wantLevels()) enqueueInternal(a16::CMD_LEVELS);
+            if (wantTracker()) {
                 enqueueInternal(a16::CMD_USER_A_HT);
                 if (state_.dual()) enqueueInternal(a16::CMD_USER_B_HT);
             }
@@ -369,7 +376,7 @@ public:
             setStatus(Link::CONNECTING, "Aktiviere Integration");
         }
         if (phase_ == READY && entryId_.length()) {
-            bool levels = wantLevels, tracker = wantTracker;
+            bool levels = wantLevels(), tracker = wantTracker();
             if (subId_ < 0 && retrySubscribeAt_ && static_cast<int32_t>(millis() - retrySubscribeAt_) >= 0) {
                 retrySubscribeAt_ = 0;
                 subscribe(levels, tracker);
@@ -449,7 +456,7 @@ private:
             setStatus(Link::ERROR, "Integration in HA deaktiviert");
             return;
         }
-        subscribe(wantLevels, wantTracker);
+        subscribe(wantLevels(), wantTracker());
     }
 
     void drainCommands() {
@@ -738,8 +745,14 @@ Switch switchState(char* message, size_t size) {
 }
 
 void setFast(bool levels, bool tracker) {
-    wantLevels = levels;
-    wantTracker = tracker;
+    uiLevels = levels;
+    uiTracker = tracker;
+}
+
+void setWebFast(bool levels, bool tracker) {
+    webLevels = levels;
+    webTracker = tracker;
+    webFastAt = millis() | 1;  // 0 means never
 }
 
 uint32_t snapshot(a16::State& state, Status& status, uint32_t version) {

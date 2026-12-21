@@ -6,3 +6,4 @@ __pycache__/
 .DS_Store
 esp32/.pio/
 esp32/.vscode/
+esp32/include/web_assets.h

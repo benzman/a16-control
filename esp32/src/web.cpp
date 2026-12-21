@@ -1,10 +1,14 @@
 #include "web.h"
 
+#include <ArduinoJson.h>
 #include <DNSServer.h>
 #include <WebServer.h>
 #include <WiFi.h>
 
+#include "a16/state.h"
+#include "net.h"
 #include "settings.h"
+#include "web_assets.h"
 
 namespace web {
 
@@ -53,7 +57,7 @@ String secretField(const char* label, const char* name, bool isSet) {
            "'>";
 }
 
-void handleRoot() {
+void handleSettings() {
     const Settings& s = settings;
     bool ha = s.mode == Mode::HA;
     String page;
@@ -61,7 +65,9 @@ void handleRoot() {
     page += F("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width'>"
               "<title>A16 Remote</title>");
     page += FPSTR(STYLE);
-    page += F("<h1>Realiser A16 Remote</h1><form method=post action=/save>");
+    page += F("<h1>Realiser A16 Remote</h1>");
+    if (!apActive) page += F("<p><a href='/' style='color:#8cf'>&larr; Fernbedienung</a></p>");
+    page += F("<form method=post action=/save>");
 
     page += F("<fieldset><legend>WLAN</legend>");
     page += field("Netzwerk (SSID)", "ssid", s.ssid, "text", "list=nets required");
@@ -145,6 +151,148 @@ void handleSave() {
     restartAt = millis() + 1500;
 }
 
+// ---------------------------------------------------------------------------
+// Web remote: the Lovelace card of the integration, fed by /api/state
+// ---------------------------------------------------------------------------
+
+bool serveAsset(const char* path) {
+    for (const auto& asset : web_assets::ASSETS) {
+        if (strcmp(asset.path, path) != 0) continue;
+        server.sendHeader("Cache-Control", "no-cache");
+        server.sendHeader("ETag", asset.etag);
+        if (server.header("If-None-Match") == asset.etag) {
+            server.send(304);
+            return true;
+        }
+        server.sendHeader("Content-Encoding", "gzip");
+        server.send_P(200, asset.type, reinterpret_cast<const char*>(asset.data), asset.size);
+        return true;
+    }
+    return false;
+}
+
+void handleRoot() {
+    // without a network to join, the settings are all there is to show
+    if (apActive || !settings.wifiConfigured()) return handleSettings();
+    serveAsset("/");
+}
+
+void handleAsset() { serveAsset(server.uri().c_str()); }
+
+void putInt(JsonObject obj, const char* key, int value) {
+    if (value == a16::UNKNOWN) obj[key] = nullptr;
+    else obj[key] = value;
+}
+
+void putFlag(JsonObject obj, const char* key, int8_t value) {
+    if (value < 0) obj[key] = nullptr;
+    else obj[key] = value > 0;
+}
+
+void putUser(JsonObject obj, const a16::UserState& u) {
+    obj["name"] = u.name;
+    putInt(obj, "preset", u.preset);
+    putInt(obj, "volume", u.volume);
+    putInt(obj, "tri_level", u.triLevel);
+    putFlag(obj, "muted", u.muted);
+    obj["room"] = u.room;
+    obj["subject"] = u.subject;
+    obj["layout"] = u.layout;
+    obj["hpeq_file"] = u.hpeqFile;
+    obj["hpeq_subject"] = u.hpeqSubject;
+    obj["hpeq_date"] = u.hpeqDate;
+    obj["hpeq_type"] = u.hpeqType;
+    obj["headphone"] = u.headphone;
+    putFlag(obj, "tactile", u.tactile);
+    JsonObject assignments = obj["assignments"].to<JsonObject>();
+    for (int ch = 1; ch <= 24; ch++)
+        if (!u.assignments[ch].empty()) assignments[String(ch)] = u.assignments[ch];
+    putInt(obj, "ht_azimuth", u.htAzimuth);
+    putInt(obj, "ht_elevation", u.htElevation);
+}
+
+void putSpeakers(JsonObject obj, const char* key, uint64_t mask) {
+    JsonArray list = obj[key].to<JsonArray>();
+    for (int id = 1; id < 64; id++)
+        if (a16::hasSpeaker(mask, id)) list.add(id);
+}
+
+// GET /api/state?v=<last version>&levels=0|1&tracker=0|1
+// Same state shape as the realiser_a16/subscribe events of the integration. Only
+// {"v", "link", "detail"} when nothing changed since version v.
+void handleState() {
+    static a16::State st;
+    static net::Status ns;
+    static uint32_t version = 0;
+    bool levels = server.arg("levels") == "1";
+    net::setWebFast(levels, server.arg("tracker") == "1");
+    version = net::snapshot(st, ns, version);
+
+    JsonDocument doc;
+    doc["v"] = version;
+    doc["link"] = static_cast<int>(ns.link);
+    doc["detail"] = ns.detail;
+    if (server.arg("v") != String(version)) {
+        doc["connected"] = ns.link == net::Link::UP;
+        JsonObject s = doc["state"].to<JsonObject>();
+        s["power"] = st.power;
+        s["source"] = st.source;
+        s["decoder"] = st.decoder;
+        s["format"] = st.format;
+        s["upmixer"] = st.upmixer;
+        s["ht_mode"] = st.htMode;
+        s["legacy"] = st.legacy;
+        s["user_mode"] = st.userMode;
+        s["mode"] = st.mode;
+        s["solo_mode"] = st.soloMode;
+        putFlag(s, "test", st.test);
+        putFlag(s, "ht_active", st.htActive);
+        putInt(s, "page", st.page);
+        s["last_key"] = st.lastKey;
+        putUser(s["user_a"].to<JsonObject>(), st.a);
+        putUser(s["user_b"].to<JsonObject>(), st.b);
+        putSpeakers(s, "visible_speakers", st.visible);
+        putSpeakers(s, "active_speakers", st.active);
+        putFlag(s, "all_active", st.allActive);
+        JsonObject fw = s["firmware"].to<JsonObject>();
+        if (!st.fwA16.empty()) fw["A16FW"] = st.fwA16;
+        if (!st.fwApm.empty()) fw["APMFW"] = st.fwApm;
+        if (!st.fwHsr.empty()) fw["HSRFW"] = st.fwHsr;
+        if (!st.fwHt.empty()) fw["HTFW"] = st.fwHt;
+        if (!st.serial.empty()) fw["A16SN"] = st.serial;
+        if (levels) {
+            JsonObject lv = doc["levels"].to<JsonObject>();
+            for (int i = 0; i < a16::LEVEL_COUNT; i++) lv[a16::LEVEL_KEYS[i]] = st.levels[i];
+        }
+    }
+    String body;
+    serializeJson(doc, body);
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", body);
+}
+
+// POST /api/send  c=<command>[,<command>...]
+void handleSend() {
+    String list = server.arg("c");
+    int sent = 0, start = 0;
+    while (start <= static_cast<int>(list.length())) {
+        int end = list.indexOf(',', start);
+        if (end < 0) end = list.length();
+        String command = list.substring(start, end);
+        command.trim();
+        start = end + 1;
+        if (!command.length()) continue;
+        if (!net::send(command.c_str())) {
+            server.send(503, "text/plain",
+                        sent ? "Nicht alle Befehle gesendet: keine Verbindung oder Warteschlange voll"
+                             : "Keine Verbindung zum A16");
+            return;
+        }
+        sent++;
+    }
+    server.send(sent ? 204 : 400, "text/plain", sent ? "" : "Kein Befehl");
+}
+
 void handleNotFound() {
     if (apActive) {  // captive portal: send everything to the settings page
         server.sendHeader("Location", "http://192.168.4.1/", true);
@@ -165,7 +313,14 @@ void scanNetworks() {
 
 void begin() {
     server.on("/", HTTP_GET, handleRoot);
+    server.on("/settings", HTTP_GET, handleSettings);
     server.on("/save", HTTP_POST, handleSave);
+    server.on("/api/state", HTTP_GET, handleState);
+    server.on("/api/send", HTTP_POST, handleSend);
+    for (const auto& asset : web_assets::ASSETS)
+        if (strcmp(asset.path, "/") != 0) server.on(asset.path, HTTP_GET, handleAsset);
+    const char* headers[] = {"If-None-Match"};
+    server.collectHeaders(headers, 1);
     server.onNotFound(handleNotFound);
     server.begin();
 }
