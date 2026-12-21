@@ -54,7 +54,8 @@ Lehnt HA den Token ab, versucht es keine weiteren Anmeldungen (HA würde die IP 
 sperren) – Token korrigieren, dann startet es neu.
 
 OTA-Updates (`pio run -e cyd -t upload --upload-port a16-remote.local`) sind nur aktiv,
-wenn ein OTA-Passwort gesetzt ist; dann zusätzlich `--upload-flags --auth=<passwort>`.
+wenn ein OTA-Passwort gesetzt ist; das Passwort über die Umgebung mitgeben:
+`PLATFORMIO_UPLOAD_FLAGS="--auth=<passwort>" pio run -e cyd -t upload --upload-port a16-remote.local`.
 
 ## Aufbau
 
