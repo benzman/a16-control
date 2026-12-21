@@ -48,6 +48,21 @@ void Settings::save() const {
     p.end();
 }
 
+bool Settings::integrationDisabledByRemote() {
+    Preferences p;
+    if (!p.begin(NS, true)) return false;
+    bool value = p.getBool("ha_dis", false);
+    p.end();
+    return value;
+}
+
+void Settings::setIntegrationDisabledByRemote(bool value) {
+    Preferences p;
+    p.begin(NS, false);
+    p.putBool("ha_dis", value);
+    p.end();
+}
+
 void Settings::clear() {
     Preferences p;
     p.begin(NS, false);

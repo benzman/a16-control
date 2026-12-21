@@ -26,6 +26,14 @@ Seiten), **Info** (Status, Pegel + Head-Tracker, System/Firmware).
 - Pegel und Tracker werden nur abgefragt, solange die Pegel-Seite offen ist.
 - Modus umschalten: *Info → System*, „HA" oder „Direkt" 1,2 s halten; das CYD speichert und
   startet neu. Der Zielmodus muss vorher im Web eingerichtet sein (Token bzw. A16-IP).
+  - **HA → Direkt**: das CYD deaktiviert vorher die Integration in Home Assistant
+    (`config_entries/disable`), damit die eine A16-Verbindung frei wird. Lehnt HA das ab
+    (Token ohne Admin-Rechte), bleibt der Modus unverändert. Ist HA nicht erreichbar, wird
+    trotzdem gewechselt.
+  - **Direkt → HA**: nach dem Neustart aktiviert das CYD die Integration wieder – aber nur,
+    wenn es sie selbst deaktiviert hat, und erst 8 s nach dem Start, damit der A16 die
+    Direktverbindung freigegeben hat.
+  - Der Token muss dafür zu einem Administrator gehören.
 
 ## Einrichtung
 

@@ -28,6 +28,17 @@ a16::State sharedState;
 Status sharedStatus;
 uint32_t sharedVersion = 1;
 volatile bool wantLevels = false, wantTracker = false;
+volatile bool modeRequested = false;
+Mode requestedMode = Mode::HA;
+volatile Switch switchResult = Switch::NONE;
+char switchMessage[72] = "";
+
+void finishSwitch(Switch result, const char* message) {
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    strlcpy(switchMessage, message, sizeof(switchMessage));
+    switchResult = result;
+    xSemaphoreGive(mutex);
+}
 
 void publish(const a16::State* state, const Status* status) {
     xSemaphoreTake(mutex, portMAX_DELAY);
@@ -78,11 +89,19 @@ constexpr size_t USER_QUEUE_MAX = 10;
 
 class DirectBackend : public Backend {
 public:
-    void begin() override { setStatus(Link::OFFLINE, "WLAN"); }
+    void begin() override {
+        setStatus(Link::OFFLINE, "WLAN");
+        // HA or this remote's previous run may have just closed its connection
+        nextConnect_ = millis() + RECONNECT_GAP;
+    }
     bool canSend() const override { return phase_ == UP; }
 
     void loop() override {
         uint32_t now = millis();
+        if (modeRequested) {  // closing the TCP connection on restart is all it takes
+            modeRequested = false;
+            finishSwitch(Switch::DONE, "");
+        }
         if (WiFi.status() != WL_CONNECTED) {
             if (phase_ != WAIT) close(now);
             setStatus(Link::OFFLINE, "WLAN");
@@ -322,10 +341,12 @@ public:
             }
             setStatus(Link::OFFLINE, "WLAN");
             drainCommands();
+            handleModeRequest();
             return;
         }
         if (authFailed_) {  // never retry a rejected token: HA would ban this IP
             drainCommands();
+            handleModeRequest();
             return;
         }
         if (!started_) {
@@ -341,7 +362,13 @@ public:
         }
         ws_.loop();
         drainCommands();
-        if (phase_ == READY) {
+        handleModeRequest();
+        if (phase_ == READY && enableAt_ && static_cast<int32_t>(millis() - enableAt_) >= 0) {
+            enableAt_ = 0;
+            enableId_ = setDisabled(false);
+            setStatus(Link::CONNECTING, "Aktiviere Integration");
+        }
+        if (phase_ == READY && entryId_.length()) {
             bool levels = wantLevels, tracker = wantTracker;
             if (subId_ < 0 && retrySubscribeAt_ && static_cast<int32_t>(millis() - retrySubscribeAt_) >= 0) {
                 retrySubscribeAt_ = 0;
@@ -359,6 +386,71 @@ public:
 
 private:
     enum Phase { CLOSED, AUTH, READY };
+
+    // config_entries/disable - needs a token of an admin user
+    int setDisabled(bool disabled) {
+        JsonDocument doc;
+        int id = nextId_++;
+        doc["id"] = id;
+        doc["type"] = "config_entries/disable";
+        doc["entry_id"] = entryId_;
+        if (disabled) doc["disabled_by"] = "user";
+        else doc["disabled_by"] = nullptr;
+        sendJson(doc);
+        return id;
+    }
+
+    void handleModeRequest() {
+        if (!modeRequested) return;
+        if (requestedMode == Mode::HA) {
+            modeRequested = false;
+            finishSwitch(Switch::DONE, "");
+            return;
+        }
+        if (phase_ == READY && entryId_.length()) {
+            if (disableId_ < 0) disableId_ = setDisabled(true);  // answer handled in onText
+            return;
+        }
+        if (phase_ == READY && entriesKnown_) {  // HA up, integration not installed
+            modeRequested = false;
+            finishSwitch(Switch::DONE, "Integration nicht gefunden");
+            return;
+        }
+        if (phase_ != READY) {  // HA down: its integration holds no connection either
+            modeRequested = false;
+            finishSwitch(Switch::DONE, "HA nicht erreichbar - Integration ggf. manuell deaktivieren");
+        }
+    }
+
+    void onEntries(JsonArrayConst entries) {
+        entriesKnown_ = true;
+        entryId_ = "";
+        const char* disabledBy = nullptr;
+        for (JsonObjectConst e : entries) {
+            const char* id = e["entry_id"] | "";
+            if (settings.entryId.length() && settings.entryId != id) continue;
+            entryId_ = id;
+            disabledBy = e["disabled_by"] | static_cast<const char*>(nullptr);
+            break;
+        }
+        if (!entryId_.length()) {
+            setStatus(Link::ERROR, "Integration realiser_a16 nicht installiert");
+            return;
+        }
+        if (disabledBy && Settings::integrationDisabledByRemote()) {
+            // the remote switched it off for direct mode - switch it back on, but give the
+            // A16 time to notice that our own direct connection is gone
+            uint32_t earliest = 8000;
+            enableAt_ = millis() < earliest ? earliest : millis();
+            setStatus(Link::CONNECTING, "Aktiviere Integration");
+            return;
+        }
+        if (disabledBy) {
+            setStatus(Link::ERROR, "Integration in HA deaktiviert");
+            return;
+        }
+        subscribe(wantLevels, wantTracker);
+    }
 
     void drainCommands() {
         CommandMsg msg;
@@ -403,7 +495,7 @@ private:
             case WStype_DISCONNECTED:
                 if (phase_ != CLOSED) log_i("HA websocket closed");
                 phase_ = CLOSED;
-                subId_ = -1;
+                subId_ = disableId_ = enableId_ = -1;
                 pendingSends_ = 0;
                 a16Up_ = false;
                 if (!authFailed_) setStatus(Link::CONNECTING, "HA nicht erreichbar");
@@ -431,7 +523,14 @@ private:
         } else if (!strcmp(type, "auth_ok")) {
             phase_ = READY;
             nextId_ = 1;
-            subscribe(wantLevels, wantTracker);
+            subId_ = enableId_ = disableId_ = -1;
+            entriesKnown_ = false;
+            JsonDocument get;
+            entriesId_ = nextId_++;
+            get["id"] = entriesId_;
+            get["type"] = "config_entries/get";
+            get["domain"] = "realiser_a16";
+            sendJson(get);
             setStatus(Link::CONNECTING, "Warte auf Integration");
         } else if (!strcmp(type, "auth_invalid")) {
             authFailed_ = true;
@@ -441,7 +540,32 @@ private:
             int id = doc["id"] | -1;
             bool ok = doc["success"] | false;
             const char* message = doc["error"]["message"] | "";
-            if (id == subId_) {
+            if (id == entriesId_) {
+                if (ok) onEntries(doc["result"].as<JsonArrayConst>());
+                else setStatus(Link::ERROR, "Config-Entries nicht lesbar");
+            } else if (id == enableId_) {
+                enableId_ = -1;
+                if (ok) {
+                    Settings::setIntegrationDisabledByRemote(false);
+                    retrySubscribeAt_ = millis() + 8000;  // HA needs a moment to connect to the A16
+                    setStatus(Link::CONNECTING, "Integration aktiviert");
+                } else {
+                    char detail[72];
+                    snprintf(detail, sizeof(detail), "Aktivieren fehlgeschlagen: %s", message);
+                    setStatus(Link::ERROR, detail);
+                }
+            } else if (id == disableId_) {
+                disableId_ = -1;
+                modeRequested = false;
+                if (ok) {
+                    Settings::setIntegrationDisabledByRemote(true);
+                    finishSwitch(Switch::DONE, "");
+                } else {
+                    char detail[72];
+                    snprintf(detail, sizeof(detail), "HA: %s", message);
+                    finishSwitch(Switch::FAILED, detail);
+                }
+            } else if (id == subId_) {
                 if (!ok) {
                     subId_ = -1;
                     retrySubscribeAt_ = millis() + 30000;
@@ -545,7 +669,10 @@ private:
     WebSocketsClient ws_;
     Phase phase_ = CLOSED;
     bool started_ = false, authFailed_ = false, a16Up_ = false;
-    int nextId_ = 1, subId_ = -1;
+    int nextId_ = 1, subId_ = -1, entriesId_ = -1, enableId_ = -1, disableId_ = -1;
+    String entryId_;
+    bool entriesKnown_ = false;
+    uint32_t enableAt_ = 0;
     bool subLevels_ = false, subTracker_ = false;
     uint8_t pendingSends_ = 0;
     uint32_t retrySubscribeAt_ = 0;
@@ -559,7 +686,13 @@ void task(void*) {
                 settings.mode == Mode::HA ? "HA-Host und Token fehlen" : "IP-Adresse des A16 fehlt",
                 sizeof(status.detail));
         publish(nullptr, &status);
-        vTaskDelete(nullptr);
+        for (;;) {  // nothing to do but answer a mode switch
+            if (modeRequested) {
+                modeRequested = false;
+                finishSwitch(Switch::DONE, "");
+            }
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
     }
     backend->begin();
     for (;;) {
@@ -585,6 +718,23 @@ bool send(const char* command) {
     CommandMsg msg;
     strlcpy(msg.name, command, sizeof(msg.name));
     return xQueueSend(commands, &msg, 0) == pdTRUE;
+}
+
+void requestMode(Mode mode) {
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    switchResult = Switch::PENDING;
+    switchMessage[0] = 0;
+    xSemaphoreGive(mutex);
+    requestedMode = mode;
+    modeRequested = true;
+}
+
+Switch switchState(char* message, size_t size) {
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    Switch result = switchResult;
+    strlcpy(message, switchMessage, size);
+    xSemaphoreGive(mutex);
+    return result;
 }
 
 void setFast(bool levels, bool tracker) {

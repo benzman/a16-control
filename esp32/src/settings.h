@@ -30,6 +30,10 @@ struct Settings {
     void load();
     void save() const;
     static void clear();
+    // Set when the remote disabled the HA integration to go direct; it re-enables it
+    // when switching back. Kept outside save() so a UI save never overwrites it.
+    static bool integrationDisabledByRemote();
+    static void setIntegrationDisabledByRemote(bool value);
 };
 
 extern Settings settings;

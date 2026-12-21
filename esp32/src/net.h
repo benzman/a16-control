@@ -7,6 +7,7 @@
 #include <Arduino.h>
 
 #include "a16/state.h"
+#include "settings.h"
 
 namespace net {
 
@@ -30,6 +31,12 @@ void begin();
 bool send(const char* command);
 // Ask for level meters / head tracker angles (polled only while wanted).
 void setFast(bool levels, bool tracker);
+// Switching the mode: in HA mode the integration is disabled first (the A16 serves
+// only one client); the caller saves the new mode and restarts once DONE.
+enum class Switch : uint8_t { NONE, PENDING, DONE, FAILED };
+void requestMode(Mode mode);
+Switch switchState(char* message, size_t size);  // message: note on DONE, reason on FAILED
+
 // Copy state and status if `version` differs from the current one; returns the current version.
 uint32_t snapshot(a16::State& state, Status& status, uint32_t version);
 

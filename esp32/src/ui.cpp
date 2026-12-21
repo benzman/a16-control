@@ -76,6 +76,9 @@ uint32_t pressStart = 0, nextRepeat = 0, lastTouch = 0, lastSeen = 0, lastRender
 bool holdFired = false;
 
 char toast[48] = "";
+bool switching = false;
+Mode switchTarget = Mode::HA;
+uint32_t switchStart = 0;
 uint32_t toastUntil = 0;
 
 void showToast(const char* text) {
@@ -590,13 +593,13 @@ void fire(const Hit& hit) {
                 showToast(mode == Mode::HA ? "HA erst im Web einrichten" : "A16-IP erst im Web einrichten");
                 break;
             }
-            next.save();
-            const char* lines[] = {mode == Mode::HA ? "Home Assistant" : "Direkt (TCP)", "",
-                                   mode == Mode::DIRECT ? "HA-Integration und Centro" : "",
-                                   mode == Mode::DIRECT ? "muessen getrennt sein" : ""};
-            message("Modus gewechselt", lines, 4);
-            delay(1500);
-            ESP.restart();
+            if (switching) break;
+            switching = true;
+            switchTarget = mode;
+            switchStart = millis();
+            net::requestMode(mode);
+            showToast(mode == Mode::DIRECT ? "Deaktiviere HA-Integration" : "Wechsle zu HA");
+            break;
         }
     }
     dirty = true;
@@ -690,8 +693,30 @@ void message(const char* title, const char* const* lines, int count) {
     if (g == &sprite) sprite.pushSprite(lcd, 0, 0);
 }
 
+void finishSwitch(uint32_t now) {
+    char note[72];
+    net::Switch result = net::switchState(note, sizeof(note));
+    if (result == net::Switch::PENDING && now - switchStart < 12000) return;
+    switching = false;
+    if (result == net::Switch::FAILED || result == net::Switch::PENDING) {
+        showToast(result == net::Switch::FAILED ? "Wechsel abgelehnt" : "Keine Antwort von HA");
+        if (note[0]) log_w("mode switch: %s", note);
+        if (note[0]) strlcpy(ns.detail, note, sizeof(ns.detail));
+        return;
+    }
+    settings.mode = switchTarget;
+    settings.save();
+    bool direct = switchTarget == Mode::DIRECT;
+    const char* lines[] = {direct ? "Direkt (TCP)" : "Home Assistant", "",
+                           direct ? "HA-Integration deaktiviert" : "HA-Integration wird aktiviert", note};
+    message("Modus gewechselt", lines, 4);
+    delay(2000);
+    ESP.restart();
+}
+
 void loop() {
     uint32_t now = millis();
+    if (switching) finishSwitch(now);
     uint32_t v = net::snapshot(st, ns, version);
     if (v != version) {
         version = v;
