@@ -10,7 +10,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
@@ -78,15 +78,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: A16ConfigEntry) -> bool:
-    """Connect to the A16 and set up the platforms."""
+    """Set up the platforms; the client connects in the background.
+
+    The A16 is often switched off at the mains when Home Assistant starts, so
+    setup never waits for it: the entities stay unavailable until the client
+    reaches the device, and it keeps retrying for as long as the entry is loaded.
+    """
     client = A16Client(entry.data[CONF_HOST], entry.data[CONF_PORT])
     await client.start()
-    if not await client.wait_connected(20):
-        await client.stop()
-        raise ConfigEntryNotReady(
-            f"Realiser A16 at {client.host}:{client.port} does not answer "
-            "(is the TCP command server enabled?)"
-        )
 
     coordinator = A16Coordinator(hass, entry, client)
     entry.runtime_data = coordinator

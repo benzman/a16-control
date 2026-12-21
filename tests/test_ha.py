@@ -85,15 +85,44 @@ async def test_config_flow(hass: HomeAssistant, mock_a16: MockA16):
     await hass.config_entries.async_unload(result["result"].entry_id)
 
 
-async def test_setup_fails_without_device(hass: HomeAssistant, monkeypatch):
-    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: "127.0.0.1", CONF_PORT: 1})
+async def test_setup_without_device(hass: HomeAssistant):
+    """An A16 that is switched off must not keep the integration from loading."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Realiser A16", data={CONF_HOST: "127.0.0.1", CONF_PORT: 1}
+    )
     entry.add_to_hass(hass)
-    import custom_components.realiser_a16 as integration
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("media_player.realiser_a16_user_a").state == "unavailable"
+    assert hass.states.get("binary_sensor.realiser_a16_connection").state == "off"
+    await hass.config_entries.async_unload(entry.entry_id)
 
-    real = integration.A16Client.wait_connected
-    monkeypatch.setattr(integration.A16Client, "wait_connected", lambda self, t: real(self, 0.3))
-    assert not await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+async def test_device_comes_online_later(hass: HomeAssistant, mock_a16: MockA16):
+    """Entities and device info appear once the A16 starts answering."""
+    from homeassistant.helpers import device_registry as dr
+
+    mock_a16.silent_connections = 1  # first attempt: accepted but never served
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Realiser A16",
+        unique_id=SERIAL,
+        data={CONF_HOST: "127.0.0.1", CONF_PORT: mock_a16.port},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("media_player.realiser_a16_user_a").state == "unavailable"
+
+    client = entry.runtime_data.client
+    await until(hass, lambda: client.state.serial and client.state.user_b.volume)
+    assert hass.states.get("media_player.realiser_a16_user_a").state == "on"
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, SERIAL)})
+    assert device.serial_number == client.state.serial
+    assert device.sw_version == client.state.firmware["A16FW"]
+    await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_entities(hass: HomeAssistant, entry: MockConfigEntry):
